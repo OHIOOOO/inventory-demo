@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能化基站料库系统</title>
+    
+    <script src="https://cdn.staticfile.org/vue/2.6.14/vue.min.js"></script>
+    <script>
+        if (typeof Vue === 'undefined') {
+            document.write('<script src="https://lib.baomitu.com/vue/2.6.14/vue.min.js"><\/script>');
+        }
+    </script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    
+    <style>
+        [v-cloak] { display: none !important; }
+        body { font-family: -apple-system, sans-serif; background: #f4f7f9; margin: 0; padding: 10px; }
+        .header { background: #007bff; color: white; padding: 20px; border-radius: 0 0 20px 20px; margin: -10px -10px 15px -10px; }
+        .search-input { width: 100%; padding: 12px; border-radius: 25px; border: none; box-sizing: border-box; margin-top: 10px; outline: none; }
+        
+        /* 顶部大按钮切换 */
+        .mode-tab { display: flex; background: #e9ecef; border-radius: 12px; margin: 15px 0; padding: 5px; }
+        .mode-tab div { flex: 1; text-align: center; padding: 12px; border-radius: 10px; cursor: pointer; transition: 0.3s; font-weight: bold; color: #666; }
+        .mode-tab div.active { background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .mode-tab div.active.out-mode { color: #28a745; }
+        .mode-tab div.active.in-mode { color: #007bff; }
+
+        /* 物料卡片展示 */
+        .card { background: white; border-radius: 12px; padding: 10px 15px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+        .item-row { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f0f0f0; padding: 15px 0; }
+        .item-row:last-child { border-bottom: none; }
+        .stock-num { font-size: 20px; font-weight: bold; color: #007bff; }
+        
+        .btn { border: none; padding: 10px 20px; border-radius: 8px; color: white; font-weight: bold; cursor: pointer; }
+        .btn-blue { background: #007bff; }
+        .btn-green { background: #28a745; }
+
+        /* 弹窗样式 */
+        .modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+        .modal-content { background: white; width: 90%; max-width: 400px; padding: 25px; border-radius: 20px; }
+        input, select { width: 100%; padding: 14px; margin: 10px 0; border: 1px solid #ddd; border-radius: 10px; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+
+<div id="app" v-cloak>
+    <div class="header">
+        <h2 style="margin:0">智能料库管理系统</h2>
+        <input type="text" class="search-input" v-model="searchQuery" placeholder="🔍 搜索物料名或型号...">
+    
+
+<div style="display:flex; gap:10px; margin-top:10px; flex-wrap:wrap;">
+    <input
+        type="text"
+        v-model="operator"
+        placeholder="✍️ 操作人（会记住）"
+        style="flex:1; min-width:200px; padding:12px; border-radius:25px; border:none; outline:none;"
+    >
+    <button
+        class="btn btn-blue"
+        style="border-radius:25px; padding:12px 18px;"
+        @click="showAddForm = !showAddForm"
+    >➕ 新增物料</button>
+</div>
+</div>
+
+    <div class="mode-tab">
+        <div :class="{active: mode === 'out', 'out-mode': mode === 'out'}" @click="mode = 'out'">🚀 出库登记</div>
+        <div :class="{active: mode === 'in', 'in-mode': mode === 'in'}" @click="mode = 'in'">📥 入库补货</div>
+    </div>
+
+    <div v-if="loading" style="text-align:center; padding:40px; color:#999;">正在同步云端库存...</div>
+
+
+<!-- 新增物料（非弹窗） -->
+<div v-if="showAddForm" class="card" style="margin-bottom:12px;">
+    <div style="font-weight:bold; margin-bottom:10px;">➕ 新增物料</div>
+
+    <input v-model.trim="addForm.name" placeholder="物料名称（必填）">
+    <input v-model.trim="addForm.model" placeholder="型号（可选）">
+    <input v-model.trim="addForm.category" placeholder="分类（可选）">
+    <div style="display:flex; gap:10px;">
+        <input v-model.trim="addForm.unit" placeholder="单位（如：个/米）" style="flex:1;">
+        <input type="number" v-model.number="addForm.stock" placeholder="初始库存" style="flex:1;">
+    </div>
+
+    <button class="btn btn-green" style="width:100%; padding:14px;" @click="addItem">
+        ✅ 确认新增
+    </button>
+    <button @click="showAddForm=false" style="width:100%; border:none; background:none; margin-top:10px; color:#999;">
+        取消
+    </button>
+</div>
+    <div v-else class="card">
+        <div v-if="filteredItems.length === 0" style="text-align:center; padding:30px; color:#ccc;">库房暂无对应物料</div>
+        <div class="item-row" v-for="item in filteredItems" :key="item.id">
+            <div>
+                <div style="font-weight:bold; font-size:16px;">{{ item.name }}</div>
+                <div style="font-size:12px; color:#999;">型号: {{ item.model }}</div>
+            </div>
+            <div style="text-align:right">
+                <div class="stock-num">{{ item.stock }} <span style="font-size:12px; font-weight:normal; color:#666;">{{ item.unit }}</span></div>
+                <button class="btn" :class="mode === 'out' ? 'btn-green' : 'btn-blue'" @click="openAction(item)">
+                    {{ mode === 'out' ? '去出库' : '去补货' }}
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" v-if="showModal" @click.self="showModal = false">
+        <div class="modal-content">
+            <h3 style="margin-top:0">{{ mode === 'out' ? '📦 出库登记' : '➕ 入库补货' }}</h3>
+            <p>物料：<strong>{{ selectedItem.name }}</strong></p>
+            <label>操作数量：</label>
+            <input type="number" v-model.number="form.count">
+            <div v-if="mode === 'out'">
+                <label>目标基站：</label>
+                <select v-model="form.station">
+                    <option value="">-- 请选择基站 --</option>
+                    <option v-for="s in stations" :value="s">{{ s }}</option>
+                </select>
+            </div>
+            <button class="btn btn-blue" style="width:100%; margin-top:10px; padding:15px;" @click="submit">确认提交</button>
+            <button @click="showModal = false" style="width:100%; border:none; background:none; margin-top:15px; color:#999;">取消返回</button>
+        </div>
+    </div>
+</div>
+
+<script>
+// --- 关键配置 ---
+const SUPABASE_URL = 'https://lpazoeiuzrycxeiqtepc.supabase.co'; 
+const SUPABASE_KEY = 'sb_publishable_XrYChlyESvQQaUYP8Q9Mng_sUDtvJZZ';
+
+window.onload = function() {
+    // 再次确认 Vue 是否可用
+    if (typeof Vue === 'undefined') {
+        alert("Vue 加载还是失败了。建议手动下载 Vue.min.js 到本地，并放在本文件同级目录下。");
+        return;
+    }
+
+    const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    new Vue({
+        el: '#app',
+
+data: {
+    mode: 'out',
+    searchQuery: '',
+    loading: true,
+    showModal: false,
+    selectedItem: {},
+    items: [],
+    stations: ['城南基站-01', '高铁西站-05', '工业园中心站', '临时维护点'],
+    form: { count: 1, station: '' },
+
+    // 顶部：操作人 + 新增物料
+    operator: localStorage.getItem('operator') || '',
+    showAddForm: false,
+    addForm: { name: '', model: '', category: '', unit: '个', stock: 0 }
+},
+        computed: {
+            filteredItems() {
+                return this.items.filter(i => (i.name||'').includes(this.searchQuery) || (i.model||'').includes(this.searchQuery));
+            }
+        },
+
+watch: {
+    operator(val) {
+        localStorage.setItem('operator', val || '');
+    }
+},
+        mounted() { this.fetchData(); },
+        
+methods: {
+    async fetchData() {
+        this.loading = true;
+
+        const { data, error } = await _supabase
+            .from('inventory')
+            .select('*')
+            .order('id', { ascending: true });
+
+        if (error) {
+            console.error('读取 inventory 失败：', error);
+            alert('读取库存失败：' + error.message);
+            this.items = [];
+        } else {
+            this.items = data || [];
+        }
+
+        this.loading = false;
+    },
+    openAction(item) {
+        this.selectedItem = item;
+        this.form.count = 1;
+        this.form.station = '';
+        this.showModal = true;
+    },
+    async addItem() {
+        if (!this.addForm.name) return alert('请填写物料名称');
+        if (!this.operator) return alert('请先填写操作人');
+
+        const payload = {
+            name: this.addForm.name,
+            model: this.addForm.model || '',
+            category: this.addForm.category || '',
+            unit: this.addForm.unit || '个',
+            stock: Number(this.addForm.stock || 0)
+        };
+
+        const { data, error } = await _supabase
+            .from('inventory')
+            .insert([payload])
+            .select()
+            .single();
+
+        if (error) {
+            console.error('新增物料失败：', error);
+            return alert('新增物料失败：' + error.message);
+        }
+
+        // 写一条日志：新增/入库
+        const { error: logErr } = await _supabase.from('material_logs').insert([{
+            item_id: data.id,
+            item_name: data.name,
+            type: '入库',
+            quantity: payload.stock,
+            station: '中心仓库',
+            operator: this.operator
+        }]);
+        if (logErr) console.error('写入日志失败：', logErr);
+
+        alert('✅ 新增成功！');
+        this.showAddForm = false;
+        this.addForm = { name: '', model: '', category: '', unit: '个', stock: 0 };
+        this.fetchData();
+    },
+    async submit() {
+        if (!this.operator) return alert("请先填写操作人");
+        if (this.mode === 'out' && !this.form.station) return alert("请选择基站");
+        const newStock = this.mode === 'out' ? this.selectedItem.stock - this.form.count : this.selectedItem.stock + this.form.count;
+        if (newStock < 0) return alert("库存不足！");
+
+        const { error: updErr } = await _supabase
+            .from('inventory')
+            .update({ stock: newStock })
+            .eq('id', this.selectedItem.id);
+
+        if (updErr) {
+            console.error('更新库存失败：', updErr);
+            return alert("更新库存失败：" + updErr.message);
+        }
+
+        const { error: logErr } = await _supabase.from('material_logs').insert([{
+            item_id: this.selectedItem.id,
+            item_name: this.selectedItem.name,
+            type: this.mode === 'out' ? '出库' : '入库',
+            quantity: this.form.count,
+            station: this.mode === 'out' ? this.form.station : '中心仓库',
+            operator: this.operator
+        }]);
+
+        if (logErr) {
+            console.error('写入日志失败：', logErr);
+            return alert("写入日志失败：" + logErr.message);
+        }
+
+        alert("✅ 操作成功！数据已更新。");
+        this.showModal = false;
+        this.fetchData();
+    }
+}
+    });
+};
+</script>
+</body>
+</html>
